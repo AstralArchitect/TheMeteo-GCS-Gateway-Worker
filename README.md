@@ -3,6 +3,7 @@
 Passerelle Cloudflare Worker (TypeScript, **zéro dépendance runtime**, signature **AWS SigV4** via Web Crypto) servant des buckets **Google Cloud Storage privés** via votre domaine Cloudflare `19374629.xyz`.
 
 Elle regroupe deux fonctions dans un seul Worker :
+
 1. **Images radar** (`radar-images.19374629.xyz/*`) → bucket privé `gs://radar_images.19374629.xyz` (remplace l'ancien Worker `radar-images-worker`, dont le code source d'origine récupéré est sauvegardé dans `legacy/radar-images-worker.js`, en corrigeant le cache de `metadata.bin` à `60 s` et la prise en charge propre de `HEAD`).
 2. **Prévisions ARPEGE** (`weatherdata.19374629.xyz/arpege_short_term*`) → bucket privé `gs://themeteo-arpege-723485906637` (streaming **HTTP `Range` strict `206 Partial Content`** afin d'éviter l'egress Carrier Peering GCP→R2 tout en ne modifiant pas l'application Android).
 
