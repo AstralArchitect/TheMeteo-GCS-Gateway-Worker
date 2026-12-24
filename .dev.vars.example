@@ -3,5 +3,6 @@
 #
 # Créez une clé HMAC sur Google Cloud Console :
 # Cloud Storage -> Settings -> Interoperability -> Create a key for a service account
+# Les noms GCS_ACCESS_KEY / GCS_SECRET (utilisés sur le Worker live `radar-images-worker`) sont aussi acceptés.
 GCS_ACCESS_KEY_ID=GOOG1E_REPLACE_WITH_YOUR_ACCESS_KEY
 GCS_SECRET_ACCESS_KEY=REPLACE_WITH_YOUR_SECRET_KEY

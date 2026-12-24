@@ -3,7 +3,10 @@ export interface Env {
   GCS_ACCESS_KEY_ID?: string;
   GCS_SECRET_ACCESS_KEY?: string;
 
-  /** Optional compatibility aliases for existing Worker deployments. */
+  /** Optional compatibility aliases for existing Worker deployments (incl. live radar-images-worker). */
+  GCS_ACCESS_KEY?: string;
+  GCS_SECRET?: string;
+  GCS_BUCKET?: string;
   GCS_HMAC_ACCESS_KEY_ID?: string;
   GCS_HMAC_SECRET_ACCESS_KEY?: string;
   GCP_ACCESS_KEY_ID?: string;

@@ -39,12 +39,14 @@ function getHmacCredentials(
 ): { accessKeyId: string; secretAccessKey: string } | null {
   const accessKeyId =
     env.GCS_ACCESS_KEY_ID ||
+    env.GCS_ACCESS_KEY ||
     env.GCS_HMAC_ACCESS_KEY_ID ||
     env.GCP_ACCESS_KEY_ID ||
     env.AWS_ACCESS_KEY_ID ||
     "";
   const secretAccessKey =
     env.GCS_SECRET_ACCESS_KEY ||
+    env.GCS_SECRET ||
     env.GCS_HMAC_SECRET_ACCESS_KEY ||
     env.GCP_SECRET_ACCESS_KEY ||
     env.AWS_SECRET_ACCESS_KEY ||
@@ -134,7 +136,7 @@ export function resolveRoute(url: URL, env: Env): RouteTarget | null {
 
   const arpegeHost = (env.ARPEGE_HOST || DEFAULT_ARPEGE_HOST).toLowerCase();
   const arpegeBucket = env.ARPEGE_BUCKET || DEFAULT_ARPEGE_BUCKET;
-  const radarBucket = env.RADAR_BUCKET || DEFAULT_RADAR_BUCKET;
+  const radarBucket = env.RADAR_BUCKET || env.GCS_BUCKET || DEFAULT_RADAR_BUCKET;
 
   if (url.hostname.toLowerCase() === arpegeHost) {
     if (objectKey === "arpege_short_term.bin") {
@@ -290,7 +292,7 @@ export async function handleRequest(
     return jsonResponse(
       {
         error: "Server Misconfiguration",
-        message: "Missing GCS HMAC credentials (GCS_ACCESS_KEY_ID / GCS_SECRET_ACCESS_KEY).",
+        message: "Missing GCS HMAC credentials (GCS_ACCESS_KEY_ID / GCS_SECRET_ACCESS_KEY or GCS_ACCESS_KEY / GCS_SECRET).",
       },
       500
     );

@@ -1,6 +1,12 @@
-name = "themeteo-gcs-gateway"
+# Cible le Worker existant `radar-images-worker` en place afin de conserver ses
+# secrets HMAC (`GCS_ACCESS_KEY`, `GCS_SECRET`, `GCS_BUCKET`) et le Custom Domain
+# `radar-images.19374629.xyz`.
+name = "radar-images-worker"
 main = "src/index.ts"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-12-24"
+
+[observability]
+enabled = true
 
 [vars]
 RADAR_HOST = "radar-images.19374629.xyz"
@@ -14,11 +20,10 @@ RADAR_META_CACHE_TTL = "60"
 RADAR_IMAGE_CACHE_TTL = "604800"
 ENABLE_CACHE = "true"
 
-# Décommentez pour gérer les routes directement via Wrangler :
-# [[routes]]
-# pattern = "radar-images.19374629.xyz/*"
-# zone_name = "19374629.xyz"
-#
-# [[routes]]
-# pattern = "weatherdata.19374629.xyz/arpege_short_term*"
-# zone_name = "19374629.xyz"
+[[routes]]
+pattern = "radar-images.19374629.xyz"
+custom_domain = true
+
+[[routes]]
+pattern = "weatherdata.19374629.xyz/arpege_short_term*"
+zone_name = "19374629.xyz"

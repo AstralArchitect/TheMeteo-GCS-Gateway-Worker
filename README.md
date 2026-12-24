@@ -3,7 +3,7 @@
 Passerelle Cloudflare Worker (TypeScript, **zéro dépendance runtime**, signature **AWS SigV4** via Web Crypto) servant des buckets **Google Cloud Storage privés** via votre domaine Cloudflare `19374629.xyz`.
 
 Elle regroupe deux fonctions dans un seul Worker :
-1. **Images radar** (`radar-images.19374629.xyz/*`) → bucket privé `gs://radar_images.19374629.xyz` (remplace l'ancien Worker perdu, en ajoutant la prise en charge propre de `HEAD` et le cache Edge).
+1. **Images radar** (`radar-images.19374629.xyz/*`) → bucket privé `gs://radar_images.19374629.xyz` (remplace l'ancien Worker `radar-images-worker`, dont le code source d'origine récupéré est sauvegardé dans `legacy/radar-images-worker.js`, en corrigeant le cache de `metadata.bin` à `60 s` et la prise en charge propre de `HEAD`).
 2. **Prévisions ARPEGE** (`weatherdata.19374629.xyz/arpege_short_term*`) → bucket privé `gs://themeteo-arpege-723485906637` (streaming **HTTP `Range` strict `206 Partial Content`** afin d'éviter l'egress Carrier Peering GCP→R2 tout en ne modifiant pas l'application Android).
 
 ---
@@ -55,23 +55,25 @@ npm run dev
 ```
 
 ### 3. Secrets & déploiement sur Cloudflare
+Le `wrangler.toml` cible le Worker existant **`radar-images-worker`** afin de réutiliser en place les secrets HMAC (`GCS_ACCESS_KEY`, `GCS_SECRET`, `GCS_BUCKET`) et le Custom Domain `radar-images.19374629.xyz` déjà configurés :
+
 ```bash
 npx wrangler login
+# Uniquement si vous créez un nouveau Worker ou renouvelez les clés :
 npx wrangler secret put GCS_ACCESS_KEY_ID
 npx wrangler secret put GCS_SECRET_ACCESS_KEY
 npm run deploy
 ```
 
-*(Les alias de secrets `GCS_HMAC_ACCESS_KEY_ID` / `GCS_HMAC_SECRET_ACCESS_KEY`, `GCP_ACCESS_KEY_ID` / `GCP_SECRET_ACCESS_KEY` et `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` sont aussi reconnus automatiquement si vous réutilisez le Worker existant.)*
+*(Les alias de secrets `GCS_ACCESS_KEY` / `GCS_SECRET` / `GCS_BUCKET` utilisés par le Worker existant `radar-images-worker`, ainsi que `GCS_HMAC_ACCESS_KEY_ID` / `GCS_HMAC_SECRET_ACCESS_KEY`, `GCP_ACCESS_KEY_ID` / `GCP_SECRET_ACCESS_KEY` et `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, sont reconnus automatiquement. `GCS_BUCKET` n'est jamais exposé par `/health`.)*
 
-### 4. Configuration des 2 routes dans Cloudflare
-Dans **Dashboard Cloudflare → Workers & Pages → `themeteo-gcs-gateway` → Settings → Domains & Routes → Add Route** (ou en décommentant `[[routes]]` dans `wrangler.toml`) :
+### 4. Configuration du routage dans Cloudflare
+Déclaré dans `wrangler.toml` (`[[routes]]`) pour **`radar-images-worker`** sur la zone `19374629.xyz` :
 
-1. **Radar** :
-   - Route : `radar-images.19374629.xyz/*`
-   - Zone : `19374629.xyz`
-2. **ARPEGE** :
-   - Route : `weatherdata.19374629.xyz/arpege_short_term*`
+1. **Radar (Custom Domain existant)** :
+   - Pattern : `radar-images.19374629.xyz` (`custom_domain = true`)
+2. **ARPEGE (Worker Route devant le Custom Domain R2)** :
+   - Pattern : `weatherdata.19374629.xyz/arpege_short_term*`
    - Zone : `19374629.xyz`
 
 ---

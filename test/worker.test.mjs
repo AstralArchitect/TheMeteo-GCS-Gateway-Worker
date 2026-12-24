@@ -294,6 +294,72 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(calledUrl, "https://storage.googleapis.com/radar_images.19374629.xyz/metadata.bin");
   });
 
+  it("supports live radar-images-worker secret names (GCS_ACCESS_KEY, GCS_SECRET, GCS_BUCKET) without leaking them in /health", async () => {
+    const liveEnv = {
+      GCS_ACCESS_KEY: "LIVE_KEY",
+      GCS_SECRET: "LIVE_SECRET",
+      GCS_BUCKET: "custom-radar-bucket",
+    };
+    const seen = [];
+    const fetchFn = async (url, init) => {
+      seen.push({
+        url: String(url),
+        auth: init.headers.get("Authorization") || "",
+      });
+      if (String(url).includes("arpege_short_term.bin")) {
+        return new Response(new Uint8Array(2400), {
+          status: 206,
+          statusText: "Partial Content",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": "2400",
+            "Content-Range": "bytes 0-2399/926546400",
+            "Accept-Ranges": "bytes",
+          },
+        });
+      }
+      return new Response(new Uint8Array(32), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          Date: "Thu, 24 Dec 2026 13:33:13 GMT",
+        },
+      });
+    };
+
+    const radarRes = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/metadata.bin"),
+      liveEnv,
+      undefined,
+      { cache: null, fetchFn }
+    );
+    assert.equal(radarRes.status, 200);
+    assert.equal(seen[0].url, "https://storage.googleapis.com/custom-radar-bucket/metadata.bin");
+    assert.ok(seen[0].auth.includes("Credential=LIVE_KEY/"));
+
+    const arpegeRes = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/arpege_short_term.bin", {
+        headers: { Range: "bytes=0-2399" },
+      }),
+      liveEnv,
+      undefined,
+      { cache: null, fetchFn }
+    );
+    assert.equal(arpegeRes.status, 206);
+    assert.equal(seen[1].url, "https://storage.googleapis.com/themeteo-arpege-723485906637/arpege_short_term.bin");
+    assert.ok(seen[1].auth.includes("Credential=LIVE_KEY/"));
+
+    const healthRes = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/health"),
+      liveEnv
+    );
+    assert.equal(healthRes.status, 200);
+    const healthText = await healthRes.text();
+    assert.ok(!healthText.includes("LIVE_KEY"));
+    assert.ok(!healthText.includes("LIVE_SECRET"));
+    assert.ok(!healthText.includes("custom-radar-bucket"));
+  });
+
   it("serves radar metadata.bin (GET cache MISS -> HIT, preserves Date) and HEAD", async () => {
     const cache = createMemoryCache();
     const ctx = createCtx();
