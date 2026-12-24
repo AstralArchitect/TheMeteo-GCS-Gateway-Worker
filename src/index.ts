@@ -341,11 +341,12 @@ export async function handleRequest(
     try {
       // Bypass Cloudflare's subrequest cache: .bin is a default-cached extension,
       // and cached subrequests may convert cold HEAD to GET (breaking SigV4) or strip Range.
+      // Do NOT combine `cf.cacheTtl` with `cache: "no-store"` — Workers throws:
+      // "CacheTtl: 0, is not compatible with cache: no-store header."
       upstream = await fetchFn(signed.url, {
         method,
         headers: signed.headers,
         cache: "no-store",
-        cf: { cacheTtl: 0, cacheEverything: false },
       } as RequestInit);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -424,12 +425,13 @@ export async function handleRequest(
   try {
     // Bypass Cloudflare's subrequest cache: .webp and .bin are default-cached extensions,
     // so cached subrequests convert cold HEAD into GET (causing GCS SigV4 403).
+    // Do NOT combine `cf.cacheTtl` with `cache: "no-store"` — Workers throws:
+    // "CacheTtl: 0, is not compatible with cache: no-store header."
     // Edge caching is managed explicitly via caches.default above.
     upstream = await fetchFn(signed.url, {
       method,
       headers: signed.headers,
       cache: "no-store",
-      cf: { cacheTtl: 0, cacheEverything: false },
     } as RequestInit);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);

@@ -443,7 +443,7 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(r1.headers.get("Cache-Control"), "public, max-age=604800, immutable");
     assert.equal(r1.headers.get("X-Gateway-Cache"), "MISS");
     assert.equal(seenInits[0].cache, "no-store");
-    assert.deepEqual(seenInits[0].cf, { cacheTtl: 0, cacheEverything: false });
+    assert.equal(seenInits[0].cf, undefined);
 
     const r2 = await handleRequest(
       new Request("https://radar-images.19374629.xyz/radar_20261224133000.webp"),
@@ -467,7 +467,7 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal((await rHead.arrayBuffer()).byteLength, 0);
     assert.equal(seenInits[1].method, "HEAD");
     assert.equal(seenInits[1].cache, "no-store");
-    assert.deepEqual(seenInits[1].cf, { cacheTtl: 0, cacheEverything: false });
+    assert.equal(seenInits[1].cf, undefined);
 
     const r404 = await handleRequest(
       new Request("https://radar-images.19374629.xyz/missing.webp"),
@@ -546,7 +546,7 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(fetchCalls, 0);
   });
 
-  it("streams valid ARPEGE .bin Range 206 with cacheTtl=0 and never stores in cache", async () => {
+  it("streams valid ARPEGE .bin Range 206 with cache=no-store (no cf.cacheTtl) and never stores in cache", async () => {
     const cache = createMemoryCache();
     const ctx = createCtx();
     let seenInit = null;
@@ -580,7 +580,7 @@ describe("Worker HTTP routing & guardrails", () => {
 
     assert.equal(res.status, 206);
     assert.equal(seenInit.cache, "no-store");
-    assert.deepEqual(seenInit.cf, { cacheTtl: 0, cacheEverything: false });
+    assert.equal(seenInit.cf, undefined);
     assert.equal(seenInit.headers.get("Range"), "bytes=0-2399");
     assert.equal(seenInit.headers.get("Accept-Encoding"), "identity");
     assert.equal(res.headers.get("Content-Range"), "bytes 0-2399/926546400");
@@ -621,7 +621,7 @@ describe("Worker HTTP routing & guardrails", () => {
   it("allows HEAD on ARPEGE .bin without Range and signs with HEAD", async () => {
     let seenMethod = "";
     let seenCache = "";
-    let seenCf = null;
+    let seenCf = undefined;
     const res = await handleRequest(
       new Request("https://weatherdata.19374629.xyz/arpege_short_term.bin", {
         method: "HEAD",
@@ -647,7 +647,7 @@ describe("Worker HTTP routing & guardrails", () => {
 
     assert.equal(seenMethod, "HEAD");
     assert.equal(seenCache, "no-store");
-    assert.deepEqual(seenCf, { cacheTtl: 0, cacheEverything: false });
+    assert.equal(seenCf, undefined);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Content-Length"), "926546400");
     assert.equal((await res.arrayBuffer()).byteLength, 0);
