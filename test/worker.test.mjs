@@ -418,13 +418,15 @@ describe("Worker HTTP routing & guardrails", () => {
     const cache = createMemoryCache();
     const ctx = createCtx();
     let fetchCalls = 0;
+    const seenInits = [];
 
-    const fetchFn = async (url) => {
+    const fetchFn = async (url, init) => {
       fetchCalls++;
+      seenInits.push({ url: String(url), method: init.method, cache: init.cache, cf: init.cf });
       if (String(url).includes("missing.webp")) {
         return new Response("not found xml", { status: 404, statusText: "Not Found" });
       }
-      return new Response("fake-webp", {
+      return new Response(init.method === "HEAD" ? null : "fake-webp", {
         status: 200,
         headers: { "Content-Type": "image/webp" },
       });
@@ -440,6 +442,8 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(r1.status, 200);
     assert.equal(r1.headers.get("Cache-Control"), "public, max-age=604800, immutable");
     assert.equal(r1.headers.get("X-Gateway-Cache"), "MISS");
+    assert.equal(seenInits[0].cache, "no-store");
+    assert.deepEqual(seenInits[0].cf, { cacheTtl: 0, cacheEverything: false });
 
     const r2 = await handleRequest(
       new Request("https://radar-images.19374629.xyz/radar_20261224133000.webp"),
@@ -450,6 +454,20 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(r2.status, 200);
     assert.equal(r2.headers.get("X-Gateway-Cache"), "HIT");
     assert.equal(fetchCalls, 1);
+
+    const rHead = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/radar_20261224133000.webp", {
+        method: "HEAD",
+      }),
+      BASE_ENV,
+      ctx,
+      { cache, fetchFn }
+    );
+    assert.equal(rHead.status, 200);
+    assert.equal((await rHead.arrayBuffer()).byteLength, 0);
+    assert.equal(seenInits[1].method, "HEAD");
+    assert.equal(seenInits[1].cache, "no-store");
+    assert.deepEqual(seenInits[1].cf, { cacheTtl: 0, cacheEverything: false });
 
     const r404 = await handleRequest(
       new Request("https://radar-images.19374629.xyz/missing.webp"),
@@ -561,6 +579,7 @@ describe("Worker HTTP routing & guardrails", () => {
     await ctx.flush();
 
     assert.equal(res.status, 206);
+    assert.equal(seenInit.cache, "no-store");
     assert.deepEqual(seenInit.cf, { cacheTtl: 0, cacheEverything: false });
     assert.equal(seenInit.headers.get("Range"), "bytes=0-2399");
     assert.equal(seenInit.headers.get("Accept-Encoding"), "identity");
@@ -601,6 +620,8 @@ describe("Worker HTTP routing & guardrails", () => {
 
   it("allows HEAD on ARPEGE .bin without Range and signs with HEAD", async () => {
     let seenMethod = "";
+    let seenCache = "";
+    let seenCf = null;
     const res = await handleRequest(
       new Request("https://weatherdata.19374629.xyz/arpege_short_term.bin", {
         method: "HEAD",
@@ -610,6 +631,8 @@ describe("Worker HTTP routing & guardrails", () => {
       {
         fetchFn: async (_url, init) => {
           seenMethod = init.method;
+          seenCache = init.cache;
+          seenCf = init.cf;
           assert.ok(init.headers.get("Authorization").startsWith("AWS4-HMAC-SHA256 "));
           return new Response(null, {
             status: 200,
@@ -623,6 +646,8 @@ describe("Worker HTTP routing & guardrails", () => {
     );
 
     assert.equal(seenMethod, "HEAD");
+    assert.equal(seenCache, "no-store");
+    assert.deepEqual(seenCf, { cacheTtl: 0, cacheEverything: false });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Content-Length"), "926546400");
     assert.equal((await res.arrayBuffer()).byteLength, 0);

@@ -339,9 +339,12 @@ export async function handleRequest(
 
     let upstream: Response;
     try {
+      // Bypass Cloudflare's subrequest cache: .bin is a default-cached extension,
+      // and cached subrequests may convert cold HEAD to GET (breaking SigV4) or strip Range.
       upstream = await fetchFn(signed.url, {
         method,
         headers: signed.headers,
+        cache: "no-store",
         cf: { cacheTtl: 0, cacheEverything: false },
       } as RequestInit);
     } catch (err) {
@@ -419,10 +422,14 @@ export async function handleRequest(
 
   let upstream: Response;
   try {
+    // Bypass Cloudflare's subrequest cache: .webp and .bin are default-cached extensions,
+    // so cached subrequests convert cold HEAD into GET (causing GCS SigV4 403).
+    // Edge caching is managed explicitly via caches.default above.
     upstream = await fetchFn(signed.url, {
       method,
       headers: signed.headers,
-      cf: { cacheTtl: canUseEdgeCache ? cacheTtl : 0, cacheEverything: false },
+      cache: "no-store",
+      cf: { cacheTtl: 0, cacheEverything: false },
     } as RequestInit);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
