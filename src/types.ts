@@ -19,13 +19,17 @@ export interface Env {
   RADAR_BUCKET?: string;
   ARPEGE_HOST?: string;
   ARPEGE_BUCKET?: string;
+  AERO_HOST?: string;
+  AERO_BUCKET?: string;
   GCS_REGION?: string;
 
-  /** Safety limit for single-range GET requests on arpege_short_term.bin (bytes). */
+  /** Safety limit for single-range GET requests on arpege_short_term.bin / aero *.bin (bytes). */
   ARPEGE_MAX_RANGE_BYTES?: string;
+  AERO_MAX_RANGE_BYTES?: string;
 
   /** Edge cache TTLs in seconds. */
   ARPEGE_META_CACHE_TTL?: string;
+  AERO_META_CACHE_TTL?: string;
   RADAR_META_CACHE_TTL?: string;
   RADAR_IMAGE_CACHE_TTL?: string;
 
@@ -44,13 +48,15 @@ export type ParseRangeResult =
   | { ok: true; range: ByteRange }
   | { ok: false; reason: string };
 
-export type RouteKind = "radar" | "arpege";
+export type RouteKind = "radar" | "arpege" | "aero";
 
 export type RouteMode =
   | "radar-meta"
   | "radar-image"
   | "arpege-meta"
-  | "arpege-bin";
+  | "arpege-bin"
+  | "aero-meta"
+  | "aero-bin";
 
 export interface RouteTarget {
   kind: RouteKind;

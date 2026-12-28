@@ -652,4 +652,129 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(res.headers.get("Content-Length"), "926546400");
     assert.equal((await res.arrayBuffer()).byteLength, 0);
   });
+
+  it("exposes aero route in GET /health without leaking secrets", async () => {
+    const res = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/health"),
+      BASE_ENV
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.routes.aero.host, "weatherdata.19374629.xyz");
+    assert.equal(json.routes.aero.bucket, "themeteo-aero-723485906637");
+    assert.deepEqual(json.routes.aero.paths, [
+      "/aero/arome_aviation_sfc.bin",
+      "/aero/arome_aviation_sfc_metadata.json",
+      "/aero/arome_aviation_prof.bin",
+      "/aero/arome_aviation_prof_metadata.json",
+    ]);
+  });
+
+  it("caches aero metadata JSON (MISS -> HIT) with CORS and must-revalidate", async () => {
+    const cache = createMemoryCache();
+    const ctx = createCtx();
+    let fetchCalls = 0;
+
+    const fetchFn = async (url) => {
+      fetchCalls++;
+      assert.ok(url.includes("/themeteo-aero-723485906637/aero/arome_aviation_sfc_metadata.json"));
+      return new Response(JSON.stringify({ point_byte_size: 1853 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const r1 = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/aero/arome_aviation_sfc_metadata.json"),
+      BASE_ENV,
+      ctx,
+      { cache, fetchFn }
+    );
+    await ctx.flush();
+    assert.equal(r1.status, 200);
+    assert.equal(r1.headers.get("Cache-Control"), "public, max-age=0, s-maxage=60, must-revalidate");
+    assert.equal(r1.headers.get("X-Gateway-Cache"), "MISS");
+    assert.equal(r1.headers.get("Access-Control-Allow-Origin"), "*");
+
+    const r2 = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/aero/arome_aviation_sfc_metadata.json"),
+      BASE_ENV,
+      ctx,
+      { cache, fetchFn }
+    );
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get("X-Gateway-Cache"), "HIT");
+    assert.equal(fetchCalls, 1);
+  });
+
+  it("rejects aero .bin GET without Range (416) and non-allowlisted /aero/* paths (404) without calling GCS", async () => {
+    let fetchCalls = 0;
+    const fetchFn = async () => {
+      fetchCalls++;
+      throw new Error("Should not call upstream GCS");
+    };
+
+    const noRange = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/aero/arome_aviation_sfc.bin"),
+      BASE_ENV,
+      undefined,
+      { fetchFn }
+    );
+    assert.equal(noRange.status, 416);
+    assert.equal(noRange.headers.get("Access-Control-Allow-Origin"), "*");
+
+    const badAero = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/aero/secret.bin", {
+        headers: { Range: "bytes=0-10" },
+      }),
+      BASE_ENV,
+      undefined,
+      { fetchFn }
+    );
+    assert.equal(badAero.status, 404);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("streams valid aero .bin Range 206 with cache=no-store and CORS", async () => {
+    const cache = createMemoryCache();
+    const ctx = createCtx();
+    let seenUrl = "";
+    let seenInit = null;
+    const payload = new Uint8Array(1853).fill(9);
+
+    const res = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/aero/arome_aviation_sfc.bin", {
+        headers: { Range: "bytes=0-1852" },
+      }),
+      BASE_ENV,
+      ctx,
+      {
+        cache,
+        fetchFn: async (url, init) => {
+          seenUrl = url;
+          seenInit = init;
+          return new Response(payload, {
+            status: 206,
+            statusText: "Partial Content",
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "Content-Length": "1853",
+              "Content-Range": "bytes 0-1852/484450173",
+              "Accept-Ranges": "bytes",
+            },
+          });
+        },
+      }
+    );
+    await ctx.flush();
+
+    assert.ok(seenUrl.includes("/themeteo-aero-723485906637/aero/arome_aviation_sfc.bin"));
+    assert.equal(res.status, 206);
+    assert.equal(seenInit.cache, "no-store");
+    assert.equal(seenInit.headers.get("Range"), "bytes=0-1852");
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(cache.store.size, 0);
+    assert.equal((await res.arrayBuffer()).byteLength, 1853);
+  });
 });

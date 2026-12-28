@@ -5,10 +5,23 @@ const DEFAULT_RADAR_HOST = "radar-images.19374629.xyz";
 const DEFAULT_RADAR_BUCKET = "radar_images.19374629.xyz";
 const DEFAULT_ARPEGE_HOST = "weatherdata.19374629.xyz";
 const DEFAULT_ARPEGE_BUCKET = "themeteo-arpege-723485906637";
+const DEFAULT_AERO_HOST = "weatherdata.19374629.xyz";
+const DEFAULT_AERO_BUCKET = "themeteo-aero-723485906637";
 const DEFAULT_ARPEGE_MAX_RANGE_BYTES = 1_048_576; // 1 MiB
+const DEFAULT_AERO_MAX_RANGE_BYTES = 1_048_576; // 1 MiB
 const DEFAULT_ARPEGE_META_CACHE_TTL = 60;
+const DEFAULT_AERO_META_CACHE_TTL = 60;
 const DEFAULT_RADAR_META_CACHE_TTL = 60;
 const DEFAULT_RADAR_IMAGE_CACHE_TTL = 604_800; // 7 days
+
+const AERO_BIN_KEYS: ReadonlySet<string> = new Set([
+  "aero/arome_aviation_sfc.bin",
+  "aero/arome_aviation_prof.bin",
+]);
+const AERO_META_KEYS: ReadonlySet<string> = new Set([
+  "aero/arome_aviation_sfc_metadata.json",
+  "aero/arome_aviation_prof_metadata.json",
+]);
 
 const CORS_BASE_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ["Access-Control-Allow-Origin", "*"],
@@ -134,26 +147,49 @@ export function resolveRoute(url: URL, env: Env): RouteTarget | null {
     return null;
   }
 
+  const hostname = url.hostname.toLowerCase();
   const arpegeHost = (env.ARPEGE_HOST || DEFAULT_ARPEGE_HOST).toLowerCase();
   const arpegeBucket = env.ARPEGE_BUCKET || DEFAULT_ARPEGE_BUCKET;
+  const aeroHost = (env.AERO_HOST || DEFAULT_AERO_HOST).toLowerCase();
+  const aeroBucket = env.AERO_BUCKET || DEFAULT_AERO_BUCKET;
   const radarBucket = env.RADAR_BUCKET || env.GCS_BUCKET || DEFAULT_RADAR_BUCKET;
 
-  if (url.hostname.toLowerCase() === arpegeHost) {
-    if (objectKey === "arpege_short_term.bin") {
-      return {
-        kind: "arpege",
-        mode: "arpege-bin",
-        bucket: arpegeBucket,
-        objectKey,
-      };
+  if (hostname === arpegeHost || hostname === aeroHost) {
+    if (hostname === arpegeHost) {
+      if (objectKey === "arpege_short_term.bin") {
+        return {
+          kind: "arpege",
+          mode: "arpege-bin",
+          bucket: arpegeBucket,
+          objectKey,
+        };
+      }
+      if (objectKey === "arpege_short_term_metadata.json") {
+        return {
+          kind: "arpege",
+          mode: "arpege-meta",
+          bucket: arpegeBucket,
+          objectKey,
+        };
+      }
     }
-    if (objectKey === "arpege_short_term_metadata.json") {
-      return {
-        kind: "arpege",
-        mode: "arpege-meta",
-        bucket: arpegeBucket,
-        objectKey,
-      };
+    if (hostname === aeroHost) {
+      if (AERO_BIN_KEYS.has(objectKey)) {
+        return {
+          kind: "aero",
+          mode: "aero-bin",
+          bucket: aeroBucket,
+          objectKey,
+        };
+      }
+      if (AERO_META_KEYS.has(objectKey)) {
+        return {
+          kind: "aero",
+          mode: "aero-meta",
+          bucket: aeroBucket,
+          objectKey,
+        };
+      }
     }
     return null;
   }
@@ -214,11 +250,14 @@ function getCacheTtlForMode(mode: RouteTarget["mode"], env: Env): number {
   switch (mode) {
     case "arpege-meta":
       return parsePositiveInt(env.ARPEGE_META_CACHE_TTL, DEFAULT_ARPEGE_META_CACHE_TTL);
+    case "aero-meta":
+      return parsePositiveInt(env.AERO_META_CACHE_TTL, DEFAULT_AERO_META_CACHE_TTL);
     case "radar-meta":
       return parsePositiveInt(env.RADAR_META_CACHE_TTL, DEFAULT_RADAR_META_CACHE_TTL);
     case "radar-image":
       return parsePositiveInt(env.RADAR_IMAGE_CACHE_TTL, DEFAULT_RADAR_IMAGE_CACHE_TTL);
     case "arpege-bin":
+    case "aero-bin":
       return 0;
   }
 }
@@ -258,6 +297,20 @@ export async function handleRequest(
             maxRangeBytes: parsePositiveInt(
               env.ARPEGE_MAX_RANGE_BYTES,
               DEFAULT_ARPEGE_MAX_RANGE_BYTES
+            ),
+          },
+          aero: {
+            host: env.AERO_HOST || DEFAULT_AERO_HOST,
+            bucket: env.AERO_BUCKET || DEFAULT_AERO_BUCKET,
+            paths: [
+              "/aero/arome_aviation_sfc.bin",
+              "/aero/arome_aviation_sfc_metadata.json",
+              "/aero/arome_aviation_prof.bin",
+              "/aero/arome_aviation_prof_metadata.json",
+            ],
+            maxRangeBytes: parsePositiveInt(
+              env.AERO_MAX_RANGE_BYTES,
+              DEFAULT_AERO_MAX_RANGE_BYTES
             ),
           },
         },
@@ -303,14 +356,13 @@ export async function handleRequest(
   const isCacheEnabled = (env.ENABLE_CACHE ?? "true").toLowerCase() !== "false";
   const edgeCache = isCacheEnabled ? getDefaultEdgeCache(deps) : null;
 
-  // --- ARPEGE binary: strict single-range streaming, NEVER cached as full object ---
-  if (route.mode === "arpege-bin") {
+  // --- Binary Range endpoints (ARPEGE & Aero): strict single-range streaming, NEVER cached as full object ---
+  if (route.mode === "arpege-bin" || route.mode === "aero-bin") {
     let rangeHeader: string | undefined;
     if (method === "GET") {
-      const maxRangeBytes = parsePositiveInt(
-        env.ARPEGE_MAX_RANGE_BYTES,
-        DEFAULT_ARPEGE_MAX_RANGE_BYTES
-      );
+      const maxRangeBytes = route.mode === "aero-bin"
+        ? parsePositiveInt(env.AERO_MAX_RANGE_BYTES, DEFAULT_AERO_MAX_RANGE_BYTES)
+        : parsePositiveInt(env.ARPEGE_MAX_RANGE_BYTES, DEFAULT_ARPEGE_MAX_RANGE_BYTES);
       const parsedRange = parseSingleByteRange(
         request.headers.get("Range"),
         maxRangeBytes
@@ -447,7 +499,7 @@ export async function handleRequest(
   }
 
   const cacheControl =
-    route.mode === "arpege-meta"
+    route.mode === "arpege-meta" || route.mode === "aero-meta"
       ? `public, max-age=0, s-maxage=${cacheTtl}, must-revalidate`
       : route.mode === "radar-meta"
         ? `public, max-age=${cacheTtl}, s-maxage=${cacheTtl}`
