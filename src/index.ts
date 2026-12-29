@@ -262,6 +262,14 @@ function getCacheTtlForMode(mode: RouteTarget["mode"], env: Env): number {
   }
 }
 
+function getClientIp(request: Request): string {
+  return (
+    request.headers.get("CF-Connecting-IP") ||
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
 export async function handleRequest(
   request: Request,
   env: Env,
@@ -288,11 +296,9 @@ export async function handleRequest(
         routes: {
           radar: {
             host: env.RADAR_HOST || DEFAULT_RADAR_HOST,
-            bucket: env.RADAR_BUCKET || DEFAULT_RADAR_BUCKET,
           },
           arpege: {
             host: env.ARPEGE_HOST || DEFAULT_ARPEGE_HOST,
-            bucket: env.ARPEGE_BUCKET || DEFAULT_ARPEGE_BUCKET,
             paths: ["/arpege_short_term.bin", "/arpege_short_term_metadata.json"],
             maxRangeBytes: parsePositiveInt(
               env.ARPEGE_MAX_RANGE_BYTES,
@@ -301,7 +307,6 @@ export async function handleRequest(
           },
           aero: {
             host: env.AERO_HOST || DEFAULT_AERO_HOST,
-            bucket: env.AERO_BUCKET || DEFAULT_AERO_BUCKET,
             paths: [
               "/aero/arome_aviation_sfc.bin",
               "/aero/arome_aviation_sfc_metadata.json",
@@ -353,6 +358,7 @@ export async function handleRequest(
 
   const fetchFn = deps?.fetchFn ?? fetch;
   const now = deps?.now ? deps.now() : new Date();
+  const clientIp = getClientIp(request);
   const isCacheEnabled = (env.ENABLE_CACHE ?? "true").toLowerCase() !== "false";
   const edgeCache = isCacheEnabled ? getDefaultEdgeCache(deps) : null;
 
@@ -375,6 +381,13 @@ export async function handleRequest(
         );
       }
       rangeHeader = parsedRange.range.normalizedHeader;
+    }
+
+    if (env.BIN_RANGE_LIMITER) {
+      const { success } = await env.BIN_RANGE_LIMITER.limit({ key: `bin:${clientIp}` });
+      if (!success) {
+        return textErrorResponse("Too Many Requests", 429, { "Retry-After": "60" });
+      }
     }
 
     const signed = await signGcsRequest({
@@ -437,11 +450,9 @@ export async function handleRequest(
     });
   }
 
-  // --- Metadata & radar images (cached at Edge on full GET requests) ---
-  const clientRange = request.headers.get("Range");
+  // --- Metadata & radar images (always cached at Edge on GET; ignore client Range to prevent cache bypass) ---
   const cacheTtl = getCacheTtlForMode(route.mode, env);
-  const canUseEdgeCache =
-    Boolean(edgeCache) && method === "GET" && !clientRange && cacheTtl > 0;
+  const canUseEdgeCache = Boolean(edgeCache) && method === "GET" && cacheTtl > 0;
 
   const cacheKeyUrl = `https://${url.hostname.toLowerCase()}/${route.objectKey}`;
   const cacheKeyRequest = canUseEdgeCache
@@ -462,6 +473,13 @@ export async function handleRequest(
     }
   }
 
+  if (env.META_IMG_LIMITER) {
+    const { success } = await env.META_IMG_LIMITER.limit({ key: `meta:${clientIp}` });
+    if (!success) {
+      return textErrorResponse("Too Many Requests", 429, { "Retry-After": "60" });
+    }
+  }
+
   const signed = await signGcsRequest({
     method,
     bucket: route.bucket,
@@ -470,7 +488,6 @@ export async function handleRequest(
     secretAccessKey: creds.secretAccessKey,
     region: env.GCS_REGION || "auto",
     now,
-    rangeHeader: clientRange ?? undefined,
   });
 
   let upstream: Response;

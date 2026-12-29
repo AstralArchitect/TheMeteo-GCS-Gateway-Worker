@@ -194,8 +194,10 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.ok(!bodyText.includes(BASE_ENV.GCS_SECRET_ACCESS_KEY));
     const json = JSON.parse(bodyText);
     assert.equal(json.status, "ok");
-    assert.equal(json.routes.radar.bucket, "radar_images.19374629.xyz");
-    assert.equal(json.routes.arpege.bucket, "themeteo-arpege-723485906637");
+    assert.equal(json.routes.radar.bucket, undefined);
+    assert.equal(json.routes.arpege.bucket, undefined);
+    assert.ok(!bodyText.includes("themeteo-arpege-723485906637"));
+    assert.ok(!bodyText.includes("radar_images.19374629.xyz"));
   });
 
   it("rejects non-GET/HEAD/OPTIONS methods with 405", async () => {
@@ -653,15 +655,17 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal((await res.arrayBuffer()).byteLength, 0);
   });
 
-  it("exposes aero route in GET /health without leaking secrets", async () => {
+  it("exposes aero route in GET /health without leaking secrets or bucket names", async () => {
     const res = await handleRequest(
       new Request("https://radar-images.19374629.xyz/health"),
       BASE_ENV
     );
     assert.equal(res.status, 200);
-    const json = await res.json();
+    const bodyText = await res.text();
+    const json = JSON.parse(bodyText);
     assert.equal(json.routes.aero.host, "weatherdata.19374629.xyz");
-    assert.equal(json.routes.aero.bucket, "themeteo-aero-723485906637");
+    assert.equal(json.routes.aero.bucket, undefined);
+    assert.ok(!bodyText.includes("themeteo-aero-723485906637"));
     assert.deepEqual(json.routes.aero.paths, [
       "/aero/arome_aviation_sfc.bin",
       "/aero/arome_aviation_sfc_metadata.json",
@@ -776,5 +780,146 @@ describe("Worker HTTP routing & guardrails", () => {
     assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
     assert.equal(cache.store.size, 0);
     assert.equal((await res.arrayBuffer()).byteLength, 1853);
+  });
+
+  it("ignores Range header on radar webp and metadata.bin to prevent edge-cache bypass", async () => {
+    const cache = createMemoryCache();
+    const ctx = createCtx();
+    let fetchCalls = 0;
+    const seenRanges = [];
+
+    const fetchFn = async (_url, init) => {
+      fetchCalls++;
+      seenRanges.push(init.headers.get("Range"));
+      return new Response("cached-payload", {
+        status: 200,
+        headers: { "Content-Type": "application/octet-stream" },
+      });
+    };
+
+    for (const path of ["/radar_20261224133000.webp", "/metadata.bin"]) {
+      const r1 = await handleRequest(
+        new Request(`https://radar-images.19374629.xyz${path}`, {
+          headers: { Range: "bytes=0-" },
+        }),
+        BASE_ENV,
+        ctx,
+        { cache, fetchFn }
+      );
+      await ctx.flush();
+      assert.equal(r1.status, 200);
+      assert.equal(r1.headers.get("X-Gateway-Cache"), "MISS");
+
+      const r2 = await handleRequest(
+        new Request(`https://radar-images.19374629.xyz${path}`, {
+          headers: { Range: "bytes=0-" },
+        }),
+        BASE_ENV,
+        ctx,
+        { cache, fetchFn }
+      );
+      assert.equal(r2.status, 200);
+      assert.equal(r2.headers.get("X-Gateway-Cache"), "HIT");
+    }
+
+    assert.equal(fetchCalls, 2);
+    assert.deepEqual(seenRanges, [null, null]);
+  });
+
+  it("returns 429 from BIN_RANGE_LIMITER without calling GCS", async () => {
+    let fetchCalls = 0;
+    let seenKey = "";
+    const env = {
+      ...BASE_ENV,
+      BIN_RANGE_LIMITER: {
+        async limit({ key }) {
+          seenKey = key;
+          return { success: false };
+        },
+      },
+    };
+    const res = await handleRequest(
+      new Request("https://weatherdata.19374629.xyz/arpege_short_term.bin", {
+        headers: { Range: "bytes=0-100", "CF-Connecting-IP": "203.0.113.10" },
+      }),
+      env,
+      undefined,
+      {
+        fetchFn: async () => {
+          fetchCalls++;
+          throw new Error("Should not call upstream GCS");
+        },
+      }
+    );
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get("Retry-After"), "60");
+    assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(seenKey, "bin:203.0.113.10");
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("enforces META_IMG_LIMITER only on cache MISS (429) while serving cache HIT", async () => {
+    const cache = createMemoryCache();
+    const ctx = createCtx();
+    let fetchCalls = 0;
+    let limiterCalls = 0;
+    let allow = true;
+    const env = {
+      ...BASE_ENV,
+      META_IMG_LIMITER: {
+        async limit({ key }) {
+          limiterCalls++;
+          assert.equal(key, "meta:198.51.100.5");
+          return { success: allow };
+        },
+      },
+    };
+    const fetchFn = async () => {
+      fetchCalls++;
+      return new Response("img-bytes", {
+        status: 200,
+        headers: { "Content-Type": "image/webp" },
+      });
+    };
+
+    const r1 = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/radar_cached.webp", {
+        headers: { "CF-Connecting-IP": "198.51.100.5" },
+      }),
+      env,
+      ctx,
+      { cache, fetchFn }
+    );
+    await ctx.flush();
+    assert.equal(r1.status, 200);
+    assert.equal(limiterCalls, 1);
+    assert.equal(fetchCalls, 1);
+
+    allow = false;
+    const rHit = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/radar_cached.webp", {
+        headers: { "CF-Connecting-IP": "198.51.100.5" },
+      }),
+      env,
+      ctx,
+      { cache, fetchFn }
+    );
+    assert.equal(rHit.status, 200);
+    assert.equal(rHit.headers.get("X-Gateway-Cache"), "HIT");
+    assert.equal(limiterCalls, 1);
+
+    const rMiss = await handleRequest(
+      new Request("https://radar-images.19374629.xyz/radar_uncached.webp", {
+        headers: { "CF-Connecting-IP": "198.51.100.5" },
+      }),
+      env,
+      ctx,
+      { cache, fetchFn }
+    );
+    assert.equal(rMiss.status, 429);
+    assert.equal(rMiss.headers.get("Retry-After"), "60");
+    assert.equal(rMiss.headers.get("Access-Control-Allow-Origin"), "*");
+    assert.equal(limiterCalls, 2);
+    assert.equal(fetchCalls, 1);
   });
 });

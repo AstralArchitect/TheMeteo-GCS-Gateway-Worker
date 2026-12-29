@@ -35,6 +35,14 @@ export interface Env {
 
   /** Toggle Cloudflare Edge caching ("true" or "false"). Default: "true". */
   ENABLE_CACHE?: string;
+
+  /** Native Cloudflare Workers Rate Limiting bindings. */
+  BIN_RANGE_LIMITER?: RateLimitBinding;
+  META_IMG_LIMITER?: RateLimitBinding;
+}
+
+export interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
 export interface ByteRange {
